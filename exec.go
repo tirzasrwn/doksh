@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -29,10 +30,24 @@ func buildResizeMessage(cols, rows int) string {
 }
 
 // setTerminalSize overwrites the cols/rows URL params with the local TTY
-// size; everything else, including serviceId, is preserved.
+// size, clamped to the server's own 1..1000 range (parseTerminalSize), so the
+// initial size and any later resize agree; everything else, including
+// serviceId, is preserved.
 func setTerminalSize(params url.Values, cols, rows int) {
+	cols = clampSize(cols)
+	rows = clampSize(rows)
 	params.Set("cols", strconv.Itoa(cols))
 	params.Set("rows", strconv.Itoa(rows))
+}
+
+func clampSize(n int) int {
+	if n < 1 {
+		return 1
+	}
+	if n > 1000 {
+		return 1000
+	}
+	return n
 }
 
 // attach dials the terminal WebSocket and mirrors the local TTY into the
@@ -75,9 +90,10 @@ func attach(ctx context.Context, req *Request, params url.Values) error {
 
 	errs := make(chan error, 2)
 	done := make(chan struct{})
+	ww := &wsWriter{conn: conn}
 	go websocketToWriter(conn, os.Stdout, errs)
-	go readerToWebsocket(conn, bufio.NewReader(terminalInput), errs)
-	go resizeLoop(conn, fd, resizes, done)
+	go readerToWebsocket(ww, bufio.NewReader(terminalInput), errs)
+	go resizeLoop(ww, fd, resizes, done)
 
 	select {
 	case sig := <-interrupts:
@@ -93,23 +109,39 @@ func attach(ctx context.Context, req *Request, params url.Values) error {
 	}
 }
 
+// wsWriter serializes non-control writes on one websocket connection.
+// gorilla allows a single concurrent writer: overlapping WriteMessage calls
+// panic with "concurrent write to websocket connection". doksh has two
+// writer goroutines (keystrokes and SIGWINCH resize frames), so both send
+// through wsWriter. WriteControl is concurrency-safe and stays outside.
+type wsWriter struct {
+	conn *websocket.Conn
+	mu   sync.Mutex
+}
+
+func (w *wsWriter) writeFrame(kind int, data []byte) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.conn.WriteMessage(kind, data)
+}
+
 // resizeLoop reacts to every SIGWINCH by sending the terminal size as a JSON
 // control frame. Write errors are ignored there on purpose: they race the
 // shell exit, and the main select will surface its own end of the connection
 // anyway.
-func resizeLoop(conn *websocket.Conn, fd int, resizes <-chan os.Signal, done <-chan struct{}) {
+func resizeLoop(ww *wsWriter, fd int, resizes <-chan os.Signal, done <-chan struct{}) {
 	for {
 		select {
 		case <-resizes:
 			cols, rows, err := term.GetSize(fd)
-			if err != nil {
+			if err != nil || cols < 1 || rows < 1 {
 				continue
 			}
-			msg := buildResizeMessage(cols, rows)
+			msg := buildResizeMessage(clampSize(cols), clampSize(rows))
 			if msg == "" {
 				continue
 			}
-			if wErr := conn.WriteMessage(websocket.TextMessage, []byte(msg)); wErr != nil {
+			if wErr := ww.writeFrame(websocket.TextMessage, []byte(msg)); wErr != nil {
 				return
 			}
 		case <-done:
@@ -145,12 +177,12 @@ func websocketToWriter(conn *websocket.Conn, dst io.Writer, errs chan<- error) {
 	}
 }
 
-func readerToWebsocket(conn *websocket.Conn, src io.Reader, errs chan<- error) {
+func readerToWebsocket(ww *wsWriter, src io.Reader, errs chan<- error) {
 	buffer := make([]byte, 32*1024)
 	for {
 		n, err := src.Read(buffer)
 		if n > 0 {
-			if writeErr := conn.WriteMessage(websocket.BinaryMessage, buffer[:n]); writeErr != nil {
+			if writeErr := ww.writeFrame(websocket.BinaryMessage, buffer[:n]); writeErr != nil {
 				errs <- fmt.Errorf("write WebSocket: %w", writeErr)
 				return
 			}

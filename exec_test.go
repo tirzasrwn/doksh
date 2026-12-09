@@ -16,6 +16,9 @@ func TestBuildResizeMessage(t *testing.T) {
 	if got := buildResizeMessage(-1, 0); got != "" {
 		t.Errorf("buildResizeMessage(-1,0) = %q, want empty", got)
 	}
+	if got := buildResizeMessage(1001, 24); got != "" {
+		t.Errorf("buildResizeMessage(1001,24) = %q, want empty (server clamp is 1..1000)", got)
+	}
 }
 
 func TestSetTerminalSize(t *testing.T) {
@@ -29,6 +32,17 @@ func TestSetTerminalSize(t *testing.T) {
 	}
 	if got, want := params.Get("containerId"), "50d8c3fe0226"; got != want {
 		t.Errorf("containerId must survive: %q", got)
+	}
+	// Oversized TTYs are clamped to the server's 1..1000 range, mirroring
+	// buildResizeMessage and parseTerminalSize, so the initial size and any
+	// later resize agree.
+	setTerminalSize(params, 1001, 24)
+	if got, want := params.Get("cols"), "1000"; got != want {
+		t.Errorf("cols clamp = %q, want %q", got, want)
+	}
+	setTerminalSize(params, 80, 0)
+	if got, want := params.Get("rows"), "1"; got != want {
+		t.Errorf("rows clamp = %q, want %q", got, want)
 	}
 }
 
