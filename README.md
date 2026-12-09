@@ -93,7 +93,47 @@ needs the per-run token, and the page lists, edits, adds, and deletes
   /bin/zsh /bin/ash` (the server's own list); anything else is refused
   locally.
 
-Non-interactive one-shot commands (`--cmd`) are planned as a follow-up.
+Non-interactive one-shot commands are built in:
+
+```sh
+./doksh api --cmd "ls -la /app"                    # stored terminal curl
+xclip -o | ./doksh --cmd "df -h /app"              # pasted curl
+```
+
+`--cmd` sends `cmd` into the existing `docker exec` shell followed by `exit`,
+passes everything back raw (the typed command's echo, prompt noise, and ANSI
+escapes are included — a pty has no separate stdout), and exits with the
+status reported in the server's `Container closed with code: N` banner; if the
+session ends without that banner, the run errors instead of silently exiting 0.
+
+## Read-only by default in --cmd
+
+`--cmd` runs observation commands unless you pass `-allow-write`. The
+default-deny allowlist is `ls cat head tail grep egrep zgrep zcat sed awk jq
+wc sort uniq cut tr nl od xxd strings file stat du df find realpath readlink
+basename dirname diff cmp id whoami hostname uname date uptime free ps lsblk
+lsof ss netstat ip route journalctl dmesg printenv nproc getent tree which
+md5sum sha1sum sha256sum systemctl service docker kubectl`, with per-argument
+limits: no `find -delete/-exec`, no `sed -i` or `w`, no `sort/uniq -o`, no
+`date -s`, no bare `hostname <name>`, no `journalctl --vacuum/--rotate/--flush`,
+no `ip set/add/del/change/flush/replace`, `systemctl`/`service` only
+status/show/cat/list-/is-, and `docker`/`kubectl` only read verbs.
+
+Chaining (`; && || &`), a `||` or a pipe glued to the next command (`ls |rm`),
+redirection (`< >`), command substitution (backtick, `$( )`, `${ }`),
+`system(`/`|getline` are refused; pipes are fine when every segment is
+allowlisted, and `2>/dev/null` / `2>&1` are stripped before the check.
+
+```sh
+./doksh api --cmd "rm -rf /app"   # exit 3, blocked
+./doksh api --cmd "sed -i 's/a/b/' /app/c.yaml" -allow-write
+```
+
+A refused command exits **3** (like portsh) with a `read-only mode: ...`
+message; a `-allow-write` run exits with the command's own status. The gate is
+best effort, not a sandbox: it is a default-deny allowlist plus a
+shell-metacharacter ban. The interactive shell is not gated — it is a human at
+a keyboard.
 
 ## Test
 
