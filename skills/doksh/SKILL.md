@@ -59,7 +59,8 @@ doksh api --cmd "ls -la /app"       # runs the command, exits with its status
   `date -s`, ...) are refused.
 - A refused command exits **3** with `read-only mode: ...` — that is expected
   behavior, not a failure of the tool. Writes need the human's explicit
-  `-allow-write` (also code 3 → otherwise the command's status).
+  `-allow-write` (also code 3 → otherwise the command's status). The gate also
+  refuses sed's `e`/`W` script commands and `-f` script files, not just `-i`.
 
 ```bash
 doksh api --cmd "rm -rf /build" -allow-write   # human's call, not the agent's
@@ -99,6 +100,7 @@ it. Only the human may replace `containerId=`; the agent never does that.
 | close 4003 ("Not authorized") | session lost access to the service, or `serviceId` was stripped from the URL — re-copy the curl intact |
 | close 4000 ("Invalid ...") | a hand-edited URL param violates the server's rules (`activeWay` shell list, `containerId` format) |
 | `Container closed with code: N` printed, doksh exits 0 even after a failing command | that banner is the *interactive* session's exit message; `--cmd` turns it into a process exit code automatically |
+| `--cmd "cat"` (or `grep`, `tr` with no file) hangs | the pty never gets an EOF — stdin-reading commands wait forever; Ctrl-C exits the client cleanly |
 
 ## Safety
 

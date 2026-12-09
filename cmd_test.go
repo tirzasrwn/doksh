@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -80,5 +81,20 @@ func TestRunCommandNoExitCodeIsError(t *testing.T) {
 	var out bytes.Buffer
 	if _, err := runCommand(context.Background(), req, req.Params, "ls", &out); err == nil {
 		t.Fatal("a session that ends without a close banner must be an error, not exit 0")
+	}
+}
+
+// os.Exit keeps only the low 8 bits, so a fake or echoed banner with a code
+// above 255 must not masquerade as a success (256 & 0xff == 0).
+func TestRunCommandExitCodeOutOfRangeIsError(t *testing.T) {
+	srv, _ := fakeWS(t, func(c *websocket.Conn, r *http.Request) {
+		c.WriteMessage(websocket.TextMessage, []byte(" Container closed with code: 256\n"))
+		time.Sleep(50 * time.Millisecond)
+	})
+	req := testReq(srv.URL)
+	var out bytes.Buffer
+	_, err := runCommand(context.Background(), req, req.Params, "ls", &out)
+	if err == nil || !strings.Contains(err.Error(), "out of range") {
+		t.Fatalf("runCommand err = %v, want an out-of-range error", err)
 	}
 }

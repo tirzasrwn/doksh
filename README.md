@@ -114,8 +114,8 @@ wc sort uniq cut tr nl od xxd strings file stat du df find realpath readlink
 basename dirname diff cmp id whoami hostname uname date uptime free ps lsblk
 lsof ss netstat ip route journalctl dmesg printenv nproc getent tree which
 md5sum sha1sum sha256sum systemctl service docker kubectl`, with per-argument
-limits: no `find -delete/-exec`, no `sed -i` or `w`, no `sort/uniq -o`, no
-`date -s`, no bare `hostname <name>`, no `journalctl --vacuum/--rotate/--flush`,
+limits: no `find -delete/-exec`, no `sed -i`/`-f` or `e`/`w` script commands, no
+`sort/uniq -o`, no `date -s`, no bare `hostname <name>`, no `journalctl --vacuum/--rotate/--flush`,
 no `ip set/add/del/change/flush/replace`, `systemctl`/`service` only
 status/show/cat/list-/is-, and `docker`/`kubectl` only read verbs.
 

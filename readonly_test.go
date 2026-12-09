@@ -46,6 +46,8 @@ func TestReadOnlyCheck(t *testing.T) {
 		"sed -ne's/foo/bar/' /app/f",
 		"sed -e 's/x/y/' /app/f",
 		"sed -n -e 's/x/y/p' /app/f",
+		"cat /app/f 2>&1",
+		"du -ah /app 2>/dev/null | tail -n 5",
 	}
 	for _, cmd := range allowed {
 		if err := readOnlyError(cmd); err != nil {
@@ -55,6 +57,12 @@ func TestReadOnlyCheck(t *testing.T) {
 
 	denied := []string{
 		"rm -rf /app",
+		"ls 2>/dev/null > /tmp/x",
+		"route add default gw 10.0.0.1",
+		"route del -net 0/0",
+		"dmesg -c",
+		"dmesg -C",
+		"dmesg --console-level 3",
 		"cp /app/config.yaml /app/config.yaml.bak",
 		"mv /app/a /app/b",
 		"sed -i 's/a/b/' /app/config.yaml",

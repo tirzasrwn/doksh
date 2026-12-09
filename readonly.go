@@ -234,6 +234,19 @@ func readOnlyArgs(bin string, args []string) error {
 				return errors.New("read-only mode: ip " + a + " changes the network")
 			}
 		}
+	case "route":
+		for _, a := range args {
+			switch a {
+			case "add", "del", "flush", "change", "replace":
+				return errors.New("read-only mode: route " + a + " changes the network")
+			}
+		}
+	case "dmesg":
+		for _, a := range args {
+			if strings.HasPrefix(a, "--console-level") || a == "-c" || a == "-C" || strings.HasPrefix(a, "--clear") || a == "--read-clear" {
+				return errors.New("read-only mode: dmesg clears or changes kernel output")
+			}
+		}
 	case "systemctl", "service":
 		if !anyPrefix(args, "status", "show", "cat", "list-", "is-", "--version", "--help") {
 			return fmt.Errorf("read-only mode: %s only allowed with status/show/cat/list/is- subcommands", bin)

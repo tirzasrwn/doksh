@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -43,9 +42,17 @@ func sendCommand(ww *wsWriter, cmd string) error {
 	return ww.writeFrame(websocket.BinaryMessage, []byte(cmd+"\nexit\n"))
 }
 
-// runCommand dials, sends cmd, pumps everything back to dst while buffering
-// it, and returns the parsed exit status. A session that ends without the
-// close banner is an error rather than a silent success.
+// exitWindow is a rolling-capacity byte count long enough to hold one full
+// close banner ("Container closed with code: " + digits) even when the pty
+// splits it across frames.
+const exitWindow = 256
+
+// runCommand dials, sends cmd, pumps everything back to dst while watching a
+// bounded rolling window for the close banner, and returns the parsed exit
+// status. Only the window is scanned per frame, so streaming a huge file
+// costs no extra CPU or memory. A session that ends without the banner is an
+// error rather than a silent success; a banner code above 255 is an error
+// too, because os.Exit keeps only the low 8 bits and would turn 256 into 0.
 func runCommand(ctx context.Context, req *Request, params url.Values, cmd string, dst io.Writer) (int, error) {
 	conn, err := dial(ctx, req, params)
 	if err != nil {
@@ -58,23 +65,37 @@ func runCommand(ctx context.Context, req *Request, params url.Values, cmd string
 		return 0, fmt.Errorf("send command: %w", err)
 	}
 
-	var buf bytes.Buffer
-	out := io.MultiWriter(dst, &buf)
+	tail := make([]byte, 0, exitWindow)
+	end := func() (int, error) {
+		code := parseExitCode(string(tail))
+		if code < 0 {
+			return 0, fmt.Errorf("session ended without a close banner")
+		}
+		if code > 255 {
+			return 0, fmt.Errorf("exit status %d out of range", code)
+		}
+		return code, nil
+	}
 	for {
 		_, data, rErr := conn.ReadMessage()
 		if rErr != nil {
 			if isSessionEnd(rErr) {
-				if code := parseExitCode(buf.String()); code >= 0 {
-					return code, nil
-				}
-				return 0, fmt.Errorf("session ended without a close banner")
+				return end()
 			}
 			return 0, fmt.Errorf("read command output: %w", rErr)
 		}
-		if _, err := out.Write(data); err != nil {
+		if _, err := dst.Write(data); err != nil {
 			return 0, fmt.Errorf("write command output: %w", err)
 		}
-		if code := parseExitCode(buf.String()); code >= 0 {
+		tail = append(tail, data...)
+		if len(tail) > exitWindow {
+			copy(tail, tail[len(tail)-exitWindow:])
+			tail = tail[:exitWindow]
+		}
+		if code := parseExitCode(string(tail)); code >= 0 {
+			if code > 255 {
+				return 0, fmt.Errorf("exit status %d out of range", code)
+			}
 			return code, nil
 		}
 	}
