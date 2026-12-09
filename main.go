@@ -28,6 +28,10 @@ Usage:
   copy curl to clipboard | doksh
 
 Flags:
+  --cmd CMD     run CMD in the container shell and exit with its status
+                (output is raw pty passthrough: echo, prompt, ANSI escapes)
+  -allow-write  allow commands that change the container (default gate is
+                a read-only allowlist; refused commands exit 3)
   --list        list stored service names (uses curls/<name>.curl in $PWD)
   --service     use the stored curl for this name
   -h            show this help
@@ -40,6 +44,7 @@ Examples:
     -b "better-auth.session_token=..."'
   xclip -o -selection clipboard | doksh
   doksh api
+  doksh api --cmd "ls -la /app"
   doksh ui
 `
 
@@ -54,6 +59,8 @@ func main() {
 
 	list := flag.Bool("list", false, "list stored service names")
 	service := flag.String("service", "", "use the stored curl for this service name")
+	cmdFlag := flag.String("cmd", "", "run a command in the container shell instead of an interactive session, and exit with its status")
+	allowWrite := flag.Bool("allow-write", false, "allow commands that change the container (default is a read-only gate)")
 	flag.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	flag.CommandLine.Parse(reorderArgs(os.Args[1:]))
 
@@ -69,6 +76,17 @@ func main() {
 		fmt.Fprintln(os.Stderr, "doksh: too many arguments")
 		flag.Usage()
 		os.Exit(2)
+	}
+
+	// Gate first (portsh order): a refused command is exit 3 before any
+	// session is attempted. The gate is --cmd-only; the interactive shell is
+	// the human at the keyboard and stays ungated, unlike portsh.
+	if *cmdFlag != "" {
+		guard := options{cmd: *cmdFlag, allowWrite: *allowWrite}
+		if err := guard.guardReadOnly(); err != nil {
+			fmt.Fprintln(os.Stderr, "doksh:", err)
+			os.Exit(3)
+		}
 	}
 
 	var input, source string
@@ -121,6 +139,15 @@ func main() {
 		os.Exit(1)
 	}
 
+	if *cmdFlag != "" {
+		code, err := runCommand(context.Background(), req, req.Params, *cmdFlag, os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "doksh:", err)
+			os.Exit(1)
+		}
+		os.Exit(code)
+	}
+
 	if err := attach(context.Background(), req, req.Params); err != nil {
 		fmt.Fprintln(os.Stderr, "doksh:", err)
 		os.Exit(1)
@@ -154,7 +181,7 @@ func isDokshFlag(arg string) bool {
 		return false
 	}
 	switch flagName(arg) {
-	case "list", "service", "h", "help":
+	case "list", "service", "h", "help", "cmd", "allow-write":
 		return true
 	}
 	return false
@@ -162,7 +189,7 @@ func isDokshFlag(arg string) bool {
 
 func isBoolFlag(arg string) bool {
 	switch flagName(arg) {
-	case "list", "h", "help":
+	case "list", "h", "help", "allow-write":
 		return true
 	}
 	return false

@@ -66,6 +66,8 @@ func TestReorderArgs(t *testing.T) {
 		{"curl token is never split", []string{curlArg, "--list"}, []string{"--list", curlArg}},
 		{"service after curl single token", []string{"curl 'wss://h' --service x", "--service", "api"}, []string{"--service", "api", "curl 'wss://h' --service x"}},
 		{"equals form after service", []string{"api", "--service=api2"}, []string{"--service=api2", "api"}},
+		{"cmd after service", []string{"api", "--cmd", "ls -la"}, []string{"--cmd", "ls -la", "api"}},
+		{"allow-write after curl", []string{curlArg, "-allow-write", "--cmd", "touch /tmp/x"}, []string{"-allow-write", "--cmd", "touch /tmp/x", curlArg}},
 		{"list untouched", []string{"--list"}, []string{"--list"}},
 		{"unknown flag not reordered", []string{"api", "--bogus"}, []string{"api", "--bogus"}},
 	}
