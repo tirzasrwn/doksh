@@ -1,0 +1,27 @@
+# build artifact
+/doksh
+/doksh-*
+*.exe
+
+# stored dokploy curl (contains the better-auth session cookie)
+curl.txt
+curls/
+*.curl
+
+# test artifacts
+*.test
+*.out
+coverage.txt
+
+# go
+vendor/
+
+# editors
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# os
+.DS_Store
+Thumbs.db
